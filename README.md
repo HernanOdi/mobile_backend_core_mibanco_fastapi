@@ -1,4 +1,4 @@
-# Core Mobile — Banco Andino (FastAPI)
+# Core Mobile — Mibanco (FastAPI)
 
 Capa operacional de canales moviles. La consumen la **app Flutter de fuerza de
 ventas** y la **app de clientes (appbanco_s8)**. Alimenta al nucleo
@@ -26,6 +26,61 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8003
 ```
 
 Docs interactivas: http://localhost:8003/docs
+
+## Rubrica final movil
+
+El ecosistema queda compuesto por:
+
+- App FVentas Flutter: `mobile_app_fventas_andino_flutter`
+- App Clientes Flutter: `mobile_app_clientes_mibanco_flutter`
+- Core Mobile FastAPI: este proyecto
+- Base operacional: `bd_core_mobile`
+
+### Flujo end-to-end
+
+1. FVentas registra una solicitud en `POST /solicitudes`.
+2. El backend crea `solicitudes_credito` y encola `sync_outbox`.
+3. Un supervisor ejecuta `POST /sync/promover`.
+4. Para la demo controlada, `POST /sync/reflejar-desembolsos` refleja el desembolso en `cr_creditos`, `cr_cronograma_pagos`, `cr_movimientos` y notificaciones.
+5. La App Clientes consulta `/cliente/creditos`, `/cliente/creditos/{cod}/cronograma` y `/cliente/movimientos`.
+
+### App Clientes
+
+Login demo:
+
+```text
+DNI: 12345678
+Clave: 1234
+```
+
+Endpoints principales:
+
+- `POST /cliente/login`
+- `GET /cliente/perfil`
+- `GET /cliente/cuentas`
+- `GET /cliente/creditos`
+- `GET /cliente/creditos/{cod}/cronograma`
+- `GET /cliente/movimientos`
+- `GET /cliente/tarjetas`
+- `GET /cliente/notificaciones`
+- `POST /cliente/operaciones`
+
+`POST /cliente/operaciones` valida cuenta propia, saldo suficiente, registra auditoria en
+`operaciones_cliente`, descuenta saldo en `cr_cuentas_ahorro` y crea movimiento en
+`cr_movimientos`.
+
+### Seguridad RBAC
+
+- Asesor/cliente usan JWT Bearer.
+- Cliente solo accede a sus propios datos por `cliente_id` del token.
+- Reportes y sincronizacion `/sync/*` requieren perfil `supervisor` o `admin`.
+- Login de asesor y cliente bloquea por 5 intentos fallidos.
+
+### Pruebas
+
+```powershell
+pytest
+```
 
 ### Acceso desde el telefono fisico
 - PC y telefono en la **misma red WiFi**.

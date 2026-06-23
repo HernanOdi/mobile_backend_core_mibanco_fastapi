@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.cfg_database import get_db
@@ -27,9 +27,12 @@ def crear_solicitud(
     asesor: dict = Depends(get_current_asesor),
 ):
     """Registra una solicitud de credito (M5 / HU-17)."""
-    return rep_solicitudes.crear(
-        db, asesor["asesor_id"], asesor.get("agencia_id"), data.model_dump()
-    )
+    try:
+        return rep_solicitudes.crear(
+            db, asesor["asesor_id"], asesor.get("agencia_id"), data.model_dump()
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("", response_model=list[SolicitudResumen])

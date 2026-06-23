@@ -6,10 +6,12 @@ crea/ubica dcliente y registra dsolicitud (estado "En Evaluacion"). Reutiliza
 valores de FK validos del core para no romper la integridad referencial.
 """
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.cfg_database import SessionLocalCore
+from app.services.svc_casos_credito import get_caso, cronograma_frances
 
 # FKs de referencia (existentes en bd_core_financiero):
 _PK_CLASE_PERSONA = 3            # Persona Natural con Negocio
@@ -160,3 +162,166 @@ def promover(db: Session) -> dict:
     finally:
         core.close()
     return {"aplicados": aplicados, "errores": errores, "total": len(pendientes)}
+
+
+def reflejar_desembolsos(db: Session) -> dict:
+    """
+    Simula/ejecuta el tramo core -> mobile para la demo end-to-end:
+    una solicitud capturada en FVentas se marca desembolsada y se refleja en cr_*.
+    """
+    rows = db.execute(
+        text(
+            """
+            SELECT s.id, s.numero_expediente, s.cod_solicitud_core, s.cliente_id,
+                   s.monto_solicitado, s.plazo_meses, s.tea_referencial,
+                   c.numero_documento
+            FROM solicitudes_credito s
+            JOIN clientes c ON c.id = s.cliente_id
+            WHERE s.estado IN ('enviado','en_evaluacion','aprobado')
+              AND NOT EXISTS (
+                SELECT 1 FROM cr_creditos c
+                WHERE c.cod_cuenta_credito = 'CR-' || replace(s.numero_expediente, 'EXP-', '')
+              )
+            ORDER BY s.created_at
+            LIMIT 20
+            """
+        )
+    ).mappings().all()
+
+    reflejados = 0
+    rechazados = 0
+    for s in rows:
+        caso = get_caso(s["numero_documento"])
+        if caso and caso.decision == "RECHAZADO":
+            db.execute(
+                text(
+                    """
+                    UPDATE solicitudes_credito
+                    SET estado='rechazado', motivo_rechazo=:motivo,
+                        monto_aprobado=0, updated_at=now()
+                    WHERE id=:id
+                    """
+                ),
+                {"id": s["id"], "motivo": caso.motivo},
+            )
+            db.execute(
+                text(
+                    """
+                    INSERT INTO notificaciones
+                      (destinatario_tipo, cliente_id, titulo, cuerpo, tipo)
+                    VALUES
+                      ('cliente', :cliente, 'Solicitud rechazada', :cuerpo, 'rechazado')
+                    """
+                ),
+                {"cliente": s["cliente_id"], "cuerpo": caso.motivo or "Solicitud no aprobada por comite."},
+            )
+            rechazados += 1
+            continue
+
+        monto = caso.monto_aprobado if caso else Decimal(str(s["monto_solicitado"] or 0))
+        plazo = int(s["plazo_meses"] or 12)
+        tea = caso.tea if caso else Decimal(str(s["tea_referencial"] or 43.92))
+        desembolso = caso.desembolso if caso and caso.desembolso else date.today()
+        dia_pago = caso.dia_pago if caso and caso.dia_pago else desembolso.day
+        cod_credito = "CR-" + str(s["numero_expediente"]).replace("EXP-", "")
+        db.execute(
+            text(
+                """
+                INSERT INTO cr_creditos
+                  (cod_cuenta_credito, cliente_id, producto, monto_desembolsado,
+                   saldo_capital, saldo_total, dias_mora, calificacion_interna,
+                   estado, fecha_desembolso, tea, cuotas_total, cuotas_pagadas)
+                VALUES
+                  (:cod, :cliente, 'Credito Negocio Mibanco', :monto, :monto,
+                   :monto, 0, 'normal', 'vigente', :desembolso, :tea, :plazo, 0)
+                """
+            ),
+            {
+                "cod": cod_credito,
+                "cliente": s["cliente_id"],
+                "monto": monto,
+                "tea": tea,
+                "plazo": plazo,
+                "desembolso": desembolso,
+            },
+        )
+        for row in cronograma_frances(monto, plazo, tea, desembolso, dia_pago):
+            db.execute(
+                text(
+                    """
+                    INSERT INTO cr_cronograma_pagos
+                      (cod_cuenta_credito, nro_cuota, fecha_vencimiento, monto_cuota,
+                       monto_capital, monto_interes, saldo, estado_cuota)
+                    VALUES
+                      (:cod, :nro, :vence, :cuota, :capital, :interes, :saldo, 'pendiente')
+                    """
+                ),
+                {
+                    "cod": cod_credito,
+                    "nro": row["nro"],
+                    "vence": row["fecha"],
+                    "cuota": row["cuota"],
+                    "capital": row["capital"],
+                    "interes": row["interes"],
+                    "saldo": row["saldo"],
+                },
+            )
+        cod_mov = "DES-" + cod_credito.replace("CR-", "")
+        db.execute(
+            text(
+                """
+                INSERT INTO cr_movimientos
+                  (cod_operacion, cliente_id, cod_cuenta, tipo, concepto, canal,
+                   monto, moneda, fecha_operacion)
+                VALUES
+                  (:mov, :cliente, :cod, 'CRE', :concepto,
+                   'CORE_SYNC', :monto, 'PEN', :fecha)
+                """
+            ),
+            {
+                "mov": cod_mov,
+                "cliente": s["cliente_id"],
+                "cod": cod_credito,
+                "monto": monto,
+                "concepto": "Desembolso Mibanco desde caso movil",
+                "fecha": desembolso,
+            },
+        )
+        db.execute(
+            text(
+                """
+                INSERT INTO notificaciones
+                  (destinatario_tipo, cliente_id, titulo, cuerpo, tipo)
+                VALUES
+                  ('cliente', :cliente, 'Credito desembolsado',
+                   :cuerpo, :tipo)
+                """
+            ),
+            {
+                "cliente": s["cliente_id"],
+                "cuerpo": f"Tu credito {cod_credito} por S/ {monto} ya esta disponible en Mibanco.",
+                "tipo": "condicionado" if caso and caso.decision == "CONDICIONADO" else "desembolso",
+            },
+        )
+        db.execute(
+            text(
+                """
+                UPDATE solicitudes_credito
+                SET estado='desembolsado', monto_aprobado=:monto,
+                    condicion_adicional=:condicion, updated_at=now()
+                WHERE id=:id
+                """
+            ),
+            {"monto": monto, "id": s["id"], "condicion": caso.motivo if caso and caso.decision == "CONDICIONADO" else None},
+        )
+        db.execute(
+            text(
+                """INSERT INTO sync_log (id, direccion, entidad, referencia, resultado, detalle)
+                   VALUES (gen_random_uuid(),'core_a_mobile','cr_creditos',:ref,'ok','Desembolso reflejado en cr_*')"""
+            ),
+            {"ref": cod_credito},
+        )
+        reflejados += 1
+
+    db.commit()
+    return {"reflejados": reflejados, "rechazados": rechazados, "total": len(rows)}

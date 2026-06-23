@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.cfg_database import get_db
-from app.core.cfg_auth import get_current_asesor
+from app.core.cfg_auth import require_asesor_roles
 
 router = APIRouter()
 
@@ -20,7 +20,7 @@ class ProductividadAsesor(BaseModel):
 @router.get("/productividad", response_model=list[ProductividadAsesor])
 def productividad(
     db: Session = Depends(get_db),
-    asesor: dict = Depends(get_current_asesor),
+    asesor: dict = Depends(require_asesor_roles("supervisor", "admin")),
 ):
     """Reporte de productividad mensual por asesor (M11 / RF-80)."""
     rows = db.execute(

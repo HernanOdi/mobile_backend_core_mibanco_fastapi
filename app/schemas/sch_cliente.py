@@ -1,13 +1,20 @@
 """Schemas Pydantic del lado app de clientes."""
 from datetime import date, datetime
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # ── Autenticación ──────────────────────────────────────────────
 class LoginClienteIn(BaseModel):
-    numero_documento: str   # DNI (= usuarios_cliente.username)
-    password: str
+    numero_documento: str = Field(min_length=8, max_length=8)   # DNI (= usuarios_cliente.username)
+    password: str = Field(min_length=4, max_length=64)
+
+    @field_validator("numero_documento")
+    @classmethod
+    def dni_valido(cls, value: str) -> str:
+        if not value.isdigit():
+            raise ValueError("El DNI debe tener 8 digitos")
+        return value
 
 
 class ClienteOut(BaseModel):
@@ -106,13 +113,35 @@ class NotificacionOut(BaseModel):
     created_at: datetime
 
 
+# ── Originacion desde App Clientes ─────────────────────────────
+class SolicitudClienteIn(BaseModel):
+    producto_tarifario: str = Field(default="CAPITAL_TRABAJO", max_length=40)
+    monto_solicitado: float = Field(gt=0, le=300000)
+    plazo_meses: int = Field(ge=1, le=72)
+    tea_referencial: float = Field(default=43.92, ge=0, le=200)
+    con_seguro_desgravamen: bool = False
+    garantia: str = Field(default="sin_garantia", max_length=40)
+    destino_credito: str = Field(min_length=3, max_length=200)
+    tipo_negocio: str | None = None
+    nombre_negocio: str | None = None
+    ingresos_estimados: float | None = Field(default=None, ge=0)
+    gastos_mensuales: float | None = Field(default=None, ge=0)
+    antiguedad_negocio_meses: int | None = Field(default=None, ge=0)
+
+
+class SolicitudClienteOut(BaseModel):
+    id: str
+    numero_expediente: str
+    estado: str
+
+
 # ── Operaciones iniciadas por el cliente ───────────────────────
 class OperacionIn(BaseModel):
-    cod_cuenta_origen: str
+    cod_cuenta_origen: str = Field(min_length=6, max_length=30)
     cod_cuenta_destino: str | None = None
-    tipo: str   # pago_cuota / transferencia / recarga
-    monto: float
-    moneda: str = "PEN"
+    tipo: str = Field(pattern="^(pago_cuota|transferencia|recarga)$")
+    monto: float = Field(gt=0, le=50000)
+    moneda: str = Field(default="PEN", pattern="^PEN$")
 
 
 class OperacionOut(BaseModel):

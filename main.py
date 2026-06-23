@@ -3,11 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routes import (
     rtr_auth, rtr_cartera, rtr_ficha, rtr_cobranza, rtr_preeval, rtr_buro,
     rtr_solicitudes, rtr_reportes, rtr_alertas, rtr_campanas, rtr_sync,
-    rtr_cliente,
+    rtr_cliente, rtr_tarifario,
 )
 
 app = FastAPI(
-    title="Core Mobile — Banco Andino",
+    title="Core Mobile - Mibanco",
     description="Capa operacional de canales moviles: fuerza de ventas en campo "
                 "y app de clientes. Alimenta al core bd_core_financiero.",
     version="1.0.0",
@@ -32,10 +32,11 @@ app.include_router(rtr_reportes.router, prefix="/reportes", tags=["Reportes"])
 app.include_router(rtr_alertas.router, prefix="/alertas", tags=["Alertas"])
 app.include_router(rtr_campanas.router, prefix="/campanas", tags=["Campanas"])
 app.include_router(rtr_sync.router, prefix="/sync", tags=["Sync (Puente al Core)"])
+app.include_router(rtr_tarifario.router, prefix="/tarifario", tags=["Tarifario"])
 
 # App de clientes (appbanco / Flutter clientes) — login DNI + productos
 app.include_router(rtr_cliente.router, prefix="/cliente", tags=["Cliente (App)"])
 
 @app.get("/")
 def root():
-    return {"sistema": "Core Mobile Banco Andino", "version": "1.0.0", "status": "ok"}
+    return {"sistema": "Core Mobile Mibanco", "version": "1.0.0", "status": "ok"}

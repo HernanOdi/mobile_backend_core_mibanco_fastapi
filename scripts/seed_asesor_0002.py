@@ -27,7 +27,7 @@ def run():
 
         agencia = db.query(Agencia).first()
         if agencia is None:
-            agencia = Agencia(cod_agencia="0001", nombre="Agencia Central",
+            agencia = Agencia(cod_agencia="0001", nombre="Mibanco Agencia Central",
                               region="Lima")
             db.add(agencia)
             db.flush()

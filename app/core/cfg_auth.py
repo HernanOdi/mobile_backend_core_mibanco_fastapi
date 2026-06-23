@@ -22,3 +22,14 @@ def get_current_cliente(
     if not payload or "cliente_id" not in payload:
         raise HTTPException(status_code=401, detail="Token invalido o expirado")
     return payload
+
+
+def require_asesor_roles(*roles: str):
+    allowed = set(roles)
+
+    def _guard(payload: dict = Depends(get_current_asesor)) -> dict:
+        if payload.get("perfil") not in allowed:
+            raise HTTPException(status_code=403, detail="Permiso insuficiente para esta accion")
+        return payload
+
+    return _guard

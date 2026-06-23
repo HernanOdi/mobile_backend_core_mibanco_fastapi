@@ -64,7 +64,7 @@ def run():
         db.add(CrCuentaAhorro(
             cod_cuenta_ahorro=COD_AHORRO,
             cliente_id=cliente.id,
-            tipo_cuenta="Cuenta Independencia Andino",
+                tipo_cuenta="Cuenta Ahorro Mibanco",
             moneda="PEN",
             saldo_capital=24.64,
             saldo_interes=0.10,
@@ -147,9 +147,9 @@ def run():
 
         # ── Notificaciones ─────────────────────────────────────
         notifs = [
-            ("Compra con tarjeta", "Consumo Claude.ai por S/ 72.57 (pendiente de procesar).", "compra"),
+            ("Compra con tarjeta", "Consumo en comercio por S/ 72.57 (pendiente de procesar).", "compra"),
             ("Recordatorio de pago", "Tu cuota 31 de 72 vence el 10 may 2026 por S/ 1,999.96.", "recordatorio"),
-            ("Oferta para ti", "Depósito a plazo hasta 3.85% TREA a 6 meses. ¡Haz crecer tus ahorros!", "oferta"),
+            ("Oferta para ti", "Mibanco tiene una oferta de ahorro para hacer crecer tu negocio.", "oferta"),
         ]
         for titulo, cuerpo, tipo in notifs:
             db.add(Notificacion(

@@ -1,5 +1,11 @@
 """Repositorio del lado app de clientes — consultas sobre bd_core_mobile."""
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from app.services.svc_tarifario import validar_transferencia_app
 from app.models.mdl_clientes import Cliente
 from app.models.mdl_cliente_mobile import (
     UsuarioCliente, CrCuentaAhorro, CrCredito, CrCronogramaPago,
@@ -29,7 +35,13 @@ def creditos(db: Session, cliente_id: str) -> list[CrCredito]:
     ).order_by(CrCredito.fecha_desembolso.desc().nullslast()).all()
 
 
-def cronograma(db: Session, cod_cuenta_credito: str) -> list[CrCronogramaPago]:
+def cronograma(db: Session, cliente_id: str, cod_cuenta_credito: str) -> list[CrCronogramaPago]:
+    credito = db.query(CrCredito).filter(
+        CrCredito.cliente_id == cliente_id,
+        CrCredito.cod_cuenta_credito == cod_cuenta_credito,
+    ).first()
+    if not credito:
+        raise HTTPException(status_code=403, detail="El credito no pertenece al cliente autenticado")
     return db.query(CrCronogramaPago).filter(
         CrCronogramaPago.cod_cuenta_credito == cod_cuenta_credito
     ).order_by(CrCronogramaPago.nro_cuota.asc()).all()
@@ -55,16 +67,65 @@ def notificaciones(db: Session, cliente_id: str, limit: int = 30) -> list[Notifi
 
 
 def crear_operacion(db: Session, cliente_id: str, data: dict) -> OperacionCliente:
+    monto = Decimal(str(data.get("monto", 0)))
+    tipo = data.get("tipo")
+    cuenta_origen = data.get("cod_cuenta_origen")
+    if monto <= 0:
+        raise HTTPException(status_code=422, detail="El monto debe ser mayor a cero")
+    if tipo not in {"transferencia", "pago_cuota", "recarga"}:
+        raise HTTPException(status_code=422, detail="Tipo de operacion no permitido")
+    if tipo == "transferencia":
+        try:
+            validar_transferencia_app(monto)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    cuenta = db.query(CrCuentaAhorro).filter(
+        CrCuentaAhorro.cliente_id == cliente_id,
+        CrCuentaAhorro.cod_cuenta_ahorro == cuenta_origen,
+        CrCuentaAhorro.estado == "activa",
+    ).with_for_update().first()
+    if not cuenta:
+        raise HTTPException(status_code=403, detail="La cuenta origen no pertenece al cliente o no esta activa")
+    saldo = Decimal(str(cuenta.saldo_capital or 0))
+    if saldo < monto:
+        raise HTTPException(status_code=422, detail="Saldo insuficiente")
+
+    cod_operacion = f"CLI-{uuid.uuid4().hex[:12].upper()}"
+    cuenta.saldo_capital = saldo - monto
     op = OperacionCliente(
         cliente_id=cliente_id,
-        cod_cuenta_origen=data.get("cod_cuenta_origen"),
+        cod_cuenta_origen=cuenta_origen,
         cod_cuenta_destino=data.get("cod_cuenta_destino"),
-        tipo=data.get("tipo"),
-        monto=data.get("monto"),
+        tipo=tipo,
+        monto=monto,
         moneda=data.get("moneda", "PEN"),
-        estado="pendiente",
+        estado="confirmada",
+        cod_operacion_core=cod_operacion,
+    )
+    mov = CrMovimiento(
+        cod_operacion=cod_operacion,
+        cliente_id=cliente_id,
+        cod_cuenta=cuenta_origen,
+        tipo="DEB",
+        concepto=_concepto_operacion(tipo, data.get("cod_cuenta_destino")),
+        canal="APP_CLIENTE",
+        monto=monto,
+        moneda=data.get("moneda", "PEN"),
+        fecha_operacion=datetime.now(timezone.utc),
     )
     db.add(op)
+    db.add(mov)
     db.commit()
     db.refresh(op)
     return op
+
+
+def _concepto_operacion(tipo: str, destino: str | None) -> str:
+    labels = {
+        "transferencia": "Transferencia Mibanco",
+        "pago_cuota": "Pago de cuota Mibanco",
+        "recarga": "Recarga desde App Clientes",
+    }
+    base = labels.get(tipo, "Operacion App Clientes")
+    return f"{base} {destino or ''}".strip()[:60]

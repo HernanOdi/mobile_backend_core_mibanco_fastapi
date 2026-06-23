@@ -23,7 +23,7 @@ def run():
             print("El seed ya fue aplicado (asesor 0001 existe). Nada que hacer.")
             return
 
-        agencia = Agencia(cod_agencia="0001", nombre="Agencia Central", region="Lima")
+        agencia = Agencia(cod_agencia="0001", nombre="Mibanco Agencia Central", region="Lima")
         db.add(agencia)
         db.flush()
 

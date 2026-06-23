@@ -5,16 +5,17 @@ Login con DNI (usuarios_cliente) y consulta de productos del cliente
 autenticado: cuentas de ahorro, créditos + cronograma, movimientos,
 tarjetas y notificaciones. Todas (excepto login) requieren Bearer token.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core.cfg_database import get_db
 from app.core.cfg_auth import get_current_cliente
 from app.schemas.sch_cliente import (
     LoginClienteIn, TokenClienteOut, ClienteOut, CuentaAhorroOut, CreditoOut,
     CuotaOut, MovimientoOut, TarjetaOut, NotificacionOut, OperacionIn, OperacionOut,
+    SolicitudClienteIn, SolicitudClienteOut,
 )
 from app.controllers import ctl_auth_cliente
-from app.repositories import rep_cliente
+from app.repositories import rep_cliente, rep_solicitudes
 
 router = APIRouter()
 
@@ -54,12 +55,12 @@ def cronograma(
     db: Session = Depends(get_db),
     cli: dict = Depends(get_current_cliente),
 ):
-    return rep_cliente.cronograma(db, cod_cuenta_credito)
+    return rep_cliente.cronograma(db, cli["cliente_id"], cod_cuenta_credito)
 
 
 @router.get("/movimientos", response_model=list[MovimientoOut])
 def movimientos(
-    limit: int = 20,
+    limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     cli: dict = Depends(get_current_cliente),
 ):
@@ -74,6 +75,22 @@ def tarjetas(db: Session = Depends(get_db), cli: dict = Depends(get_current_clie
 @router.get("/notificaciones", response_model=list[NotificacionOut])
 def notificaciones(db: Session = Depends(get_db), cli: dict = Depends(get_current_cliente)):
     return rep_cliente.notificaciones(db, cli["cliente_id"])
+
+
+@router.post("/solicitudes", response_model=SolicitudClienteOut)
+def crear_solicitud_cliente(
+    data: SolicitudClienteIn,
+    db: Session = Depends(get_db),
+    cli: dict = Depends(get_current_cliente),
+):
+    """Registra una solicitud de credito empresarial nacida desde App Clientes."""
+    payload = data.model_dump()
+    payload["moneda"] = "PEN"
+    payload["tipo_cuota"] = "mensual"
+    try:
+        return rep_solicitudes.crear_desde_cliente(db, cli["cliente_id"], payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/operaciones", response_model=OperacionOut)
